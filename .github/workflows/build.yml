@@ -1,0 +1,71 @@
+name: APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TUN2SOCKS_COMMIT: 8dda19e8e4613e014f0b12f3e624fdff5e5f23b3
+  GOMOBILE_COMMIT: 8278c22f72ca5265d495839eebb0f0512978cd6e
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xjasonlyu/tun2socks
+          ref: ${{ env.TUN2SOCKS_COMMIT }}
+          path: tun2socks
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tun2socks/go.mod
+          cache: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Motoru derle
+        working-directory: tun2socks
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install "golang.org/x/mobile/cmd/gomobile@$GOMOBILE_COMMIT"
+          go install "golang.org/x/mobile/cmd/gobind@$GOMOBILE_COMMIT"
+          go get "golang.org/x/mobile/bind@$GOMOBILE_COMMIT"
+          gomobile bind -target=android -androidapi 21 -trimpath -ldflags="-s -w" \
+            -o "$GITHUB_WORKSPACE/localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar" ./engine
+
+      - name: APK derle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASS"
+          export KEYSTORE="$RUNNER_TEMP/imza.keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk GoodbyeDPI-TR-1.0.0-beta.apk
+          rm "$KEYSTORE"
+
+      - name: Yayinla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.0-beta >/dev/null 2>&1; then
+            gh release upload v1.0.0-beta GoodbyeDPI-TR-1.0.0-beta.apk --clobber
+          else
+            gh release create v1.0.0-beta GoodbyeDPI-TR-1.0.0-beta.apk \
+              --target "$GITHUB_SHA" --title "GoodbyeDPI TR 1.0.0-beta" --notes "1.0.0-beta"
+          fi

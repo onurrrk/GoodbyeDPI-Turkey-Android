@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GoodbyeDPI TR</string>
+    <string name="tile_label">GoodbyeDPI</string>
+    <string name="channel_name">Bağlantı durumu</string>
+    <string name="notif_stop">Bağlantıyı kes</string>
+    <string name="perm_needed">Devam etmek için VPN izni gerekli.</string>
+</resources>

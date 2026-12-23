@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+def keystore = file(System.getenv('KEYSTORE') ?: '../goodbyedpi.keystore')
+
+android {
+    namespace 'tr.goodbyedpi.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "tr.goodbyedpi.app"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0-beta"
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a", "x86", "x86_64" }
+    }
+
+    signingConfigs {
+        release {
+            storeFile keystore
+            storePassword System.getenv('KEYSTORE_PASS')
+            keyAlias System.getenv('KEY_ALIAS') ?: 'goodbyedpi'
+            keyPassword System.getenv('KEYSTORE_PASS')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore.exists() && System.getenv('KEYSTORE_PASS') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    packagingOptions {
+        jniLibs { useLegacyPackaging true }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation 'tr.motor:tun2socks:1.0.4'
+}
