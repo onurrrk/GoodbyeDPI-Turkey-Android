@@ -9,7 +9,7 @@
 [![Lisans](https://img.shields.io/badge/Lisans-GPL%203.0-2563EB?style=flat-square)](LICENSE)
 [![İndirmeler](https://img.shields.io/github/downloads/onurrrk/GoodbyeDPI-Turkey-Android/total.svg?style=flat-square&color=0EA5E9)](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/)
 
-[Kurulum](#kurulum) • [Özellikler](#özellikler) • [1.0.1-beta Yenilikleri](#101-beta-yenilikleri) • [Sorun Giderme](#sorun-giderme) • [Derleme](#derleme)
+[Kurulum](#kurulum) • [Özellikler](#özellikler) • [Sorun Giderme](#sorun-giderme) • [Derleme](#derleme)
 
 </div>
 
