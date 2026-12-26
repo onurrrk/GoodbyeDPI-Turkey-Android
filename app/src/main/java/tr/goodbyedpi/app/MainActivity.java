@@ -614,7 +614,7 @@ public class MainActivity extends Activity {
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.setBackground(bordered(surfaceColor, borderColor, 18, 1));
 
-        TextView scopeTitle = monoText("YÖNLENDİRME", 10, textSecondary, true);
+        TextView scopeTitle = monoText("YÖNLENDİRME KAPSAMI", 10, textSecondary, true);
         scopeTitle.setLetterSpacing(0.10f);
         card.addView(scopeTitle, marginLp(-1, -2, dp(2), 0, 0, dp(8)));
 
@@ -627,13 +627,7 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(0, dp(48), 1f));
         scopeTrack.addView(segmentTab("Tüm uygulamalar", !discordOnly, scopeAction(false, false)),
                 new LinearLayout.LayoutParams(0, dp(48), 1f));
-        card.addView(scopeTrack, marginLp(-1, -2, 0, 0, 0, dp(14)));
-
-        TextView themeTitle = monoText("GÖRÜNÜM", 10, textSecondary, true);
-        themeTitle.setLetterSpacing(0.10f);
-        card.addView(themeTitle, marginLp(-1, -2, dp(2), 0, 0, dp(8)));
-
-        card.addView(buildThemeSegment(), new LinearLayout.LayoutParams(-1, -2));
+        card.addView(scopeTrack, new LinearLayout.LayoutParams(-1, -2));
         return card;
     }
 

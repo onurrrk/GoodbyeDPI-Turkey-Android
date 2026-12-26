@@ -3,6 +3,8 @@ plugins {
 }
 
 def keystore = file(System.getenv('KEYSTORE') ?: '../goodbyedpi.keystore')
+def tun2socksAar = file("${rootDir}/localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar")
+def hasTun2socks = tun2socksAar.exists() && tun2socksAar.length() > 0
 
 android {
     namespace 'tr.goodbyedpi.app'
@@ -50,7 +52,20 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+
+    sourceSets {
+        main {
+            java {
+                if (hasTun2socks) {
+                    exclude 'engine/**'
+                }
+            }
+        }
+    }
 }
 
 dependencies {
+    if (hasTun2socks) {
+        implementation 'tr.motor:tun2socks:1.0.4'
+    }
 }
