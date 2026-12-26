@@ -31,17 +31,6 @@ Tüm paket işleme süreci cihazınızın içinde gerçekleşir. İnternet hız�
 
 ---
 
-## 1.0.1-beta Yenilikleri
-
-- **Yenilenen Arayüz:** Koyu ve açık mod için modernleştirilmiş, sade ve okunaklı tasarım (`Plus Jakarta Sans` ve `JetBrains Mono` tipografisi).
-- **Tablet ve Yatay Ekran Desteği:** Geniş ekranlarda bağlantı kadranını ve kontrol panelini yan yana sunan çift panelli düzen.
-- **Canlı Trafik Göstergesi:** Anlık indirme/yükleme hızı, yönlendirme kapsamı ve aktif strateji bilgisini tek kartta takip edebilme.
-- **Üst Çubuk Tema Geçişi:** Ayarlar ekranına girmeden tek dokunuşla koyu/açık tema değiştirme.
-- **Otomatik `tun2socks` Derleme ve Bağlantı:** GitHub Actions derlemesinde gerçek yerel `tun2socks` motoru otomatik olarak derlenip APK’ya gömülür ve paket içi yerel kütüphane doğrulaması yapılır.
-- **Kararlılık İyileştirmeleri:** Android 5.0’dan güncel sürümlere kadar çökme, izin, bildirim ve döndürme sorunları giderildi.
-
----
-
 ## Özellikler
 
 | Özellik | Açıklama |
