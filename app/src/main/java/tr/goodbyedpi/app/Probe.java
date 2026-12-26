@@ -31,19 +31,27 @@ final class Probe {
             Future<Integer> first = results.poll(800, TimeUnit.MILLISECONDS);
             if (first != null) {
                 pending = 0;
-                if (first.get() >= 0) return first.get();
+                try {
+                    Integer result = first.get();
+                    if (result != null && result >= 0) return result;
+                } catch (ExecutionException ignored) {
+                }
             }
             for (int i = 1; i < Desync.COUNT; i++) {
+                if (Thread.currentThread().isInterrupted()) return -1;
                 results.submit(attempt(server, port, (preferred + i) % Desync.COUNT));
                 pending++;
             }
             while (pending-- > 0) {
-                int found = results.take().get();
-                if (found >= 0) return found;
+                if (Thread.currentThread().isInterrupted()) return -1;
+                try {
+                    Integer found = results.take().get();
+                    if (found != null && found >= 0) return found;
+                } catch (ExecutionException ignored) {
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException ignored) {
         } finally {
             pool.shutdownNow();
         }
@@ -77,7 +85,10 @@ final class Probe {
             OutputStream out = s.getOutputStream();
             DataInputStream in = new DataInputStream(s.getInputStream());
             out.write(new byte[]{5, 1, 0});
-            in.readFully(new byte[2]);
+            out.flush();
+            byte[] auth = new byte[2];
+            in.readFully(auth);
+            if (auth[0] != 5 || auth[1] != 0) return false;
             byte[] name = host.getBytes("US-ASCII");
             byte[] request = new byte[7 + name.length];
             request[0] = 5;
@@ -88,6 +99,7 @@ final class Probe {
             request[5 + name.length] = 1;
             request[6 + name.length] = (byte) 0xBB;
             out.write(request);
+            out.flush();
             byte[] response = new byte[10];
             in.readFully(response);
             if (response[1] != 0) return false;

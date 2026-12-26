@@ -9,10 +9,11 @@ import android.service.quicksettings.TileService;
 
 @TargetApi(24)
 public class GoodbyeTile extends TileService {
-    private static GoodbyeTile bound;
+    private static volatile GoodbyeTile bound;
 
     static void refresh() {
-        if (bound != null) bound.sync();
+        GoodbyeTile active = bound;
+        if (active != null) active.sync();
     }
 
     @Override public void onTileAdded() {
@@ -25,8 +26,12 @@ public class GoodbyeTile extends TileService {
         sync();
     }
 
+    @Override public void onStopListening() {
+        if (bound == this) bound = null;
+    }
+
     @Override public void onTileRemoved() {
-        bound = null;
+        if (bound == this) bound = null;
     }
 
     @Override public void onDestroy() {
@@ -54,16 +59,26 @@ public class GoodbyeTile extends TileService {
         Intent i = MainActivity.connectIntent(this);
         try {
             if (Build.VERSION.SDK_INT >= 34) {
-                startActivityAndCollapse(PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE));
+                startActivityAndCollapse(PendingIntent.getActivity(this, 0, i,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             } else {
-                startActivityAndCollapse(i);
+                startLegacy(i);
             }
         } catch (RuntimeException ignored) {
         }
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+    @SuppressWarnings("deprecation")
+    private void startLegacy(Intent i) {
+        startActivityAndCollapse(i);
+    }
+
     private void sync() {
-        show(GoodbyeVpnService.state());
+        try {
+            show(GoodbyeVpnService.state());
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private void show(int state) {

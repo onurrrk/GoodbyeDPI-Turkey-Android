@@ -1,95 +1,146 @@
-[![License](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Android%205.0%2B-lightgrey.svg)](#gereksinimler)
-[![Downloads](https://img.shields.io/github/downloads/onurrrk/GoodbyeDPI-Turkey-Android/total.svg)](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/)
+<div align="center">
 
-# GoodbyeDPI TR (Android)
+# GoodbyeDPI TR
 
-Sürüm: **1.0.0-beta**
+**Android için yerel VPN tabanlı, rootsuz DPI atlatma uygulaması**
+
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-1.0.1--beta-10B981?style=flat-square)](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/)
+[![Platform](https://img.shields.io/badge/Platform-Android%205.0%2B-334155?style=flat-square)](#gereksinimler)
+[![Lisans](https://img.shields.io/badge/Lisans-GPL%203.0-2563EB?style=flat-square)](LICENSE)
+[![İndirmeler](https://img.shields.io/github/downloads/onurrrk/GoodbyeDPI-Turkey-Android/total.svg?style=flat-square&color=0EA5E9)](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/)
+
+[Kurulum](#kurulum) • [Özellikler](#özellikler) • [1.0.1-beta Yenilikleri](#101-beta-yenilikleri) • [Sorun Giderme](#sorun-giderme) • [Derleme](#derleme)
+
+</div>
+
+---
 
 > [!NOTE]
-> Root gerekmez. İlk bağlantıda Android’in VPN iznini vermek yeterlidir.
+> Root erişimi gerekmez. İlk bağlantıda Android’in yerel VPN iznini onaylamanız yeterlidir.
 
 > [!IMPORTANT]
-> Bu proje [cagritaskn/GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey) projesinden esinlenerek yapılmıştır. O proje Windows ve macOS içindir; bu uygulama Android için ayrı bir çalışmadır ve onunla resmi bir bağlantısı yoktur.
+> Bu proje [cagritaskn/GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey) çalışmasından esinlenilerek Android için bağımsız olarak geliştirilmiştir; Windows ve macOS sürümüyle resmi bir bağlantısı yoktur.
 
-## Özet
+---
 
-Discord ve diğer engelli site ve uygulamalara uzak bir VPN sunucusu kullanmadan erişmek için hazırlanmış, yerel VPN tabanlı bir DPI (Derin Paket İnceleme) atlatma uygulamasıdır. Her ağda ve her internet servis sağlayıcısında çalışacağı garanti edilemez.
+## Genel Bakış
 
-## Nasıl çalışır?
+GoodbyeDPI TR, Discord başta olmak üzere erişim engeli uygulanan site ve servislere **uzak bir VPN sunucusuna bağlanmadan** erişmek için geliştirilmiş hafif ve açık kaynaklı bir Android uygulamasıdır.
 
-Trafik, Android’in VPN arayüzü üzerinden cihazın içindeki bir SOCKS5 sunucusuna yönlendirilir. HTTPS bağlantılarının ilk paketi (TLS ClientHello) parçalanır. Uygun yöntem, Discord sunucularına deneme bağlantısı yapılarak otomatik seçilir.
+Tüm paket işleme süreci cihazınızın içinde gerçekleşir. İnternet hızınızı uzak sunucu tünelleriyle düşürmez, IP adresinizi değiştirmez ve herhangi bir kullanım günlüğü tutmaz. Bununla birlikte her ağda ve her internet servis sağlayıcısında aynı sonucu vereceği garanti edilmez.
 
-- Uzak bir VPN sunucusu yoktur, IP adresi değişmez ve gizlenmez.
-- DNS sorguları şifrelenmeden 77.88.8.8:1253 (Yandex) adresine gönderilir.
-- QUIC (UDP 443) engellenir, uygulamalar TCP kullanır.
-- Tünel açıkken IPv6 kapalıdır.
-- Uygulama günlük (log) tutmaz.
+---
 
 ## Özellikler
 
-- Varsayılan olarak yalnızca Discord, istenirse tüm uygulamalar. Discord yüklü değilse tüm uygulamalar yönlendirilir.
-- Hızlı ayar düğmesi (Android 7.0+) ve ana ekran widget’ı
-- Hız ve veri kullanımını gösteren bildirim
-- Sistem, açık ve koyu tema
+| Özellik | Açıklama |
+| --- | --- |
+| **Akıllı Yönlendirme** | Varsayılan olarak yalnızca Discord (ve Canary/PTB) trafiğini yönlendirir; istenirse tüm cihaz trafiğine geçilebilir. Discord yüklü değilse otomatik olarak tüm uygulamalar kullanılır. |
+| **Otomatik Strateji Seçimi** | Bağlantı sırasında Discord sunucularına deneme yapılarak ağınız için uygun TLS parçalama yöntemi otomatik belirlenir. |
+| **Hızlı Ayarlar ve Widget** | Android 7.0+ Hızlı Ayarlar kutucuğu ve ana ekran widget’ı ile uygulamayı açmadan kontrol imkânı. |
+| **Canlı Durum ve Bildirim** | Hız, veri kullanımı ve bağlantı süresini gerçek zamanlı gösteren bildirim ve ana ekran göstergesi. |
+| **Tema Seçenekleri** | Sistem temasını takip etme, açık mod ve koyu mod desteği. |
+| **Uyarlanabilir Düzen** | Telefon, katlanabilir cihaz ve tabletlerde dikey/yatay kesintisiz ekran geçişi. |
+
+---
+
+## Nasıl Çalışır ve Gizlilik
+
+Uygulama, Android’in `VpnService` arayüzünü kullanarak seçilen trafiği cihaz içindeki yerel bir SOCKS5 sunucusuna aktarır ve HTTPS bağlantılarının ilk paketini (`TLS ClientHello`) parçalayarak DPI filtresini aşmayı dener.
+
+- **Uzak sunucu yoktur:** Trafik üçüncü taraf bir sunucuya gitmez, IP adresiniz gizlenmez veya değişmez.
+- **DNS yönlendirmesi:** Sorgular `77.88.8.8:1253` (Yandex) adresine gönderilir (şifrelenmemiş DNS).
+- **QUIC engellemesi:** UDP 443 engellenerek uygulamaların TCP üzerinden bağlanması sağlanır.
+- **IPv6 kapalıdır:** Tünel aktifken IPv6 yönlendirmesi devre dışı bırakılır.
+- **Kayıt tutulmaz:** Uygulama hiçbir bağlantı, adres veya kullanım günlüğü saklamaz.
+
+---
 
 ## Gereksinimler
 
-- Android 5.0 (API 21) ve üzeri
-- arm64-v8a, armeabi-v7a, x86, x86_64
+| Bileşen | Destek |
+| --- | --- |
+| **İşletim Sistemi** | Android 5.0 (API 21) ve üzeri |
+| **İşlemci Mimarileri** | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` |
+| **İzinler** | Yerel VPN izni (bağlantı anında) ve bildirim izni (Android 13+) |
 
-## Virüs ve veri güvenliği
-
-Uygulamanın kaynak kodu bu depodadır. APK, GitHub Actions üzerinde kaynaktan derlenir; derleme adımları [build.yml](.github/workflows/build.yml) dosyasında görülebilir. APK ayrıca [VirusTotal](https://www.virustotal.com/gui/home/upload) üzerinden taranabilir.
+---
 
 ## Kurulum
 
-1. APK’yı [Releases](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/) sayfasından indirip kurun.
-2. Uygulamayı açın, ortadaki daireye dokunun ve VPN iznini verin.
-3. İsteğe bağlı olarak hızlı ayarlar paneline **GoodbyeDPI** düğmesini ekleyin.
+1. Güncel **`GoodbyeDPI-TR-1.0.1-beta.apk`** dosyasını [Releases](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/) sayfasından indirin ve kurun.
+2. Uygulamayı açın, ortadaki kadran düğmesine dokunun ve Android’in VPN iznini onaylayın.
+3. İsteğe bağlı olarak bildirim çubuğundaki Hızlı Ayarlar paneline **GoodbyeDPI** düğmesini veya ana ekrana widget’ı ekleyin.
 
-## Kaldırma
+### Kaldırma
 
-Bağlantıyı kesip uygulamayı telefondan kaldırmak yeterlidir. Uygulama telefonun DNS ayarlarını kalıcı olarak değiştirmez.
+Bağlantıyı kesip uygulamayı cihazdan kaldırmanız yeterlidir. Uygulama sistemin DNS ayarlarını kalıcı olarak değiştirmez.
 
-## Arka planda kapanma
+---
 
-Birçok Android cihaz, pil tasarrufu için arka plandaki uygulamaları kapatabilir. Bağlantı kendiliğinden kesiliyorsa önce uygulamanın ayarlar ekranındaki **Pil kısıtlamasını kaldır** seçeneği kullanılmalıdır. Sorun sürerse cihazın ayarlarından da izin verilmelidir. Menü adları modele ve sürüme göre değişebilir.
+## Arka Planda Kapanma Önlemi
 
-| Marka | Ayar |
+Bazı Android üreticileri pil tasarrufu için arka plan servislerini durdurabilir. Bağlantı kendiliğinden kopuyorsa önce uygulamanın **Ayarlar > Pil kısıtlaması** seçeneğini etkinleştirin. Sorun devam ederse aşağıdaki marka ayarlarını uygulayın:
+
+| Marka | Önerilen Ayar |
 | --- | --- |
-| Samsung | Uygulama bilgisi > Pil > Kısıtlanmamış |
-| Xiaomi, Redmi, POCO | Uygulama bilgisi > Otomatik başlatma açık, Pil tasarrufu > Kısıtlama yok |
-| Huawei, Honor | Ayarlar > Uygulama başlatma > GoodbyeDPI TR için elle yönet, tüm seçenekler açık |
-| Oppo, Realme, OnePlus | Uygulama bilgisi > Pil kullanımı > Arka plan etkinliğine izin ver |
-| Vivo | Ayarlar > Pil > Arka planda yüksek güç kullanımına izin ver |
-| Diğer | Uygulama bilgisi > Pil > Kısıtlanmamış |
+| **Samsung** | Uygulama bilgisi → Pil → **Kısıtlanmamış** |
+| **Xiaomi / Redmi / POCO** | Uygulama bilgisi → **Otomatik başlatma** açık, Pil tasarrufu → **Kısıtlama yok** |
+| **Huawei / Honor** | Ayarlar → Uygulama başlatma → GoodbyeDPI TR → **Elle yönet** (tümü açık) |
+| **Oppo / Realme / OnePlus** | Uygulama bilgisi → Pil kullanımı → **Arka plan etkinliğine izin ver** |
+| **Vivo** | Ayarlar → Pil → **Arka planda yüksek güç kullanımına izin ver** |
+| **Diğer** | Uygulama bilgisi → Pil → **Kısıtlanmamış** |
 
-## Sık karşılaşılan sorunlar
+---
 
-- **Başka bir VPN açılınca bağlantı kesiliyor:** Android aynı anda tek VPN’e izin verir. Diğer VPN kapatılıp yeniden bağlanılmalıdır.
-- **“Bağlantı doğrulanamadı” yazıyor:** Uygulama otomatik olarak yeniden dener. Sorun sürerse farklı bir ağda denenebilir.
+## Sorun Giderme
+
+- **Başka bir VPN açıldığında bağlantı kesiliyor:** Android aynı anda tek bir VPN servisine izin verir. Diğer VPN uygulamasını kapatıp tekrar bağlanın.
+- **“Bağlantı doğrulanamadı” uyarısı:** Uygulama uygun stratejiyi otomatik olarak tekrar dener. Sorun sürerse farklı bir Wi-Fi veya mobil ağda deneyin.
+- **“Tünel motoru (tun2socks) bu pakette yüklü değil” uyarısı:** Kullandığınız APK, `tun2socks` yerel motoru olmadan derlenmiş bir geliştirme çıktısıdır. Gerçek kullanım için APK’yı [Releases](https://github.com/onurrrk/GoodbyeDPI-Turkey-Android/releases/) sayfasından indirin veya GitHub Actions iş akışı (`Actions → APK → Run workflow`) ile derleyin.
+
+---
+
+## Güvenlik ve Kaynak Kod
+
+Uygulamanın tüm kaynak kodu bu depoda açık olarak yer alır. Dağıtılan APK doğrudan GitHub Actions üzerinde kaynaktan derlenir ve adımlar [`.github/workflows/build.yml`](.github/workflows/build.yml) dosyasında incelenebilir. İndirdiğiniz APK’yı dilerseniz [VirusTotal](https://www.virustotal.com/gui/home/upload) üzerinden de kontrol edebilirsiniz.
+
+---
 
 ## Derleme
 
-Depodaki **Actions > APK > Run workflow** adımı motoru kaynaktan derler, APK’yı üretir ve Releases sayfasına ekler. Bunun için depo ayarlarında iki gizli değişken tanımlı olmalıdır:
+### GitHub Actions ile (Önerilen)
+
+Depoda **Actions → APK → Run workflow** adımını çalıştırdığınızda iş akışı sırasıyla:
+
+1. [`xjasonlyu/tun2socks`](https://github.com/xjasonlyu/tun2socks) kaynağını `gomobile bind` ile Android kütüphanesine (`localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar`) derler.
+2. Gradle yapılandırması yerel AAR dosyasını algılayarak yedek sınıfı devre dışı bırakır ve gerçek yerel motoru APK’ya ekler.
+3. Çıktı APK’sının yerel `.so` kütüphanelerini içerdiğini doğrular.
+4. `GoodbyeDPI-TR-1.0.1-beta.apk` dosyasını imzalayıp `v1.0.1-beta` sürümüne yükler.
+
+Bunun için depo ayarlarında (**Settings → Secrets and variables → Actions**) aşağıdaki iki gizli değişken tanımlı olmalıdır:
 
 | Değişken | İçerik |
 | --- | --- |
-| `KEYSTORE_BASE64` | İmza anahtarının Base64 hali |
+| `KEYSTORE_BASE64` | İmza anahtar dosyasının (`.keystore`) Base64 biçimi |
 | `KEYSTORE_PASS` | İmza anahtarının parolası |
 
-Anahtar adı `goodbyedpi` olmalıdır.
+Varsayılan anahtar adı (alias) **`goodbyedpi`** olarak ayarlıdır.
 
-## Motor
+### Yerel Kabuk Betiği
 
-Uygulama, [xjasonlyu/tun2socks v2.7.0](https://github.com/xjasonlyu/tun2socks/tree/v2.7.0) motorunu kullanır. Motor MIT lisanslıdır; lisans metni [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır.
+Önceden derlenmiş `localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar` mevcutsa doğrudan `build.sh` betiği de `versionCode 2` ve `1.0.1-beta` sürümüyle kullanılabilir.
 
-## Lisans
+---
 
-Bu proje [GNU General Public License v3.0](LICENSE) ile lisanslanmıştır.
+## Kullanılan Motor ve Lisans
+
+- **Tünel Motoru:** [xjasonlyu/tun2socks v2.7.0](https://github.com/xjasonlyu/tun2socks/tree/v2.7.0) (MIT Lisansı — detaylar [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır).
+- **Uygulama Lisansı:** [GNU General Public License v3.0](LICENSE).
+
+---
 
 ## Yasal Uyarı
 
 > [!IMPORTANT]
-> Bu uygulamanın kullanımından doğan her türlü yasal sorumluluk kullanan kişiye aittir. Uygulama yalnızca eğitim ve araştırma amaçlarıyla yazılmıştır; bu şartlar altında kullanıp kullanmamak kullanıcının kendi seçimidir. Uygulama beta aşamasındadır ve hiçbir garanti verilmez.
+> Bu uygulamanın kullanımından doğabilecek her türlü yasal sorumluluk kullanıcıya aittir. Yazılım yalnızca eğitim ve araştırma amaçlı olarak sunulmaktadır. Uygulama beta aşamasındadır ve çalışacağına dair hiçbir garanti verilmez.

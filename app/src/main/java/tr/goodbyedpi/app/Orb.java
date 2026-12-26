@@ -4,91 +4,188 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Shader;
-import android.os.SystemClock;
+import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.LinearInterpolator;
 
 final class Orb extends View {
-    private static final long PERIOD = 3600;
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private int color = 0xFF7C5CFF;
+    static final int MODE_IDLE = 0, MODE_BUSY = 1, MODE_ACTIVE = 2, MODE_ERROR = 3;
+
+    private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint innerRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint diskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pulsePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF oval = new RectF();
+    private final float density;
+
+    private int preferredDp = 240;
+    private int accent = 0xFF8B949E;
+    private int targetAccent = 0xFF8B949E;
+    private int surface = 0xFF16191D;
+    private int border = 0xFF2B313A;
+    private int tickColor = 0xFF3A424E;
+    private int iconColor = 0xFFF2F4F7;
+    private int diskTint = 0xFF16191D;
+    private int targetDiskTint = 0xFF16191D;
+
+    private int mode = MODE_IDLE;
     private boolean running;
-    private ValueAnimator fade, sink;
-    private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float depth;
+    private float sweepAngle;
     private boolean armed, hovering, down;
-    private int target = 0xFF7C5CFF;
-    private final Runnable frame = new Runnable() {
-        public void run() {
-            if (!running) return;
-            invalidate();
-            postDelayed(this, 32);
-        }
-    };
+    private ValueAnimator fade, tintFade, sink, spinner;
 
     Orb(Context c) {
         super(c);
-        glyph.setStyle(Paint.Style.STROKE);
-        glyph.setStrokeCap(Paint.Cap.ROUND);
-        glyph.setColor(0xFFFFFFFF);
+        density = c.getResources().getDisplayMetrics().density;
+        trackPaint.setStyle(Paint.Style.STROKE);
+        innerRingPaint.setStyle(Paint.Style.STROKE);
+        tickPaint.setStyle(Paint.Style.STROKE);
+        tickPaint.setStrokeCap(Paint.Cap.ROUND);
+        diskPaint.setStyle(Paint.Style.FILL);
+        rimPaint.setStyle(Paint.Style.STROKE);
+        arcPaint.setStyle(Paint.Style.STROKE);
+        arcPaint.setStrokeCap(Paint.Cap.ROUND);
+        glyphPaint.setStyle(Paint.Style.STROKE);
+        glyphPaint.setStrokeCap(Paint.Cap.ROUND);
+        pulsePaint.setStyle(Paint.Style.STROKE);
         setClickable(true);
         setFocusable(true);
     }
 
-    void set(int c) {
-        if (c == target) return;
-        target = c;
-        if (fade != null) fade.cancel();
-        fade = ValueAnimator.ofObject(new ArgbEvaluator(), color, c);
-        fade.setDuration(180);
-        fade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            public void onAnimationUpdate(ValueAnimator animation) {
-                color = (Integer) animation.getAnimatedValue();
-                shade();
-                invalidate();
+    void setPreferredDp(int sizeDp) {
+        if (preferredDp == sizeDp) return;
+        preferredDp = sizeDp;
+        requestLayout();
+    }
+
+    void setPalette(int surfaceColor, int borderColor, int ticks, int icon) {
+        surface = surfaceColor;
+        border = borderColor;
+        tickColor = ticks;
+        iconColor = icon;
+        if (mode == MODE_IDLE) {
+            diskTint = surfaceColor;
+            targetDiskTint = surfaceColor;
+        }
+        invalidate();
+    }
+
+    void setState(int nextMode, int nextAccent, int nextDiskTint) {
+        boolean modeChanged = mode != nextMode;
+        mode = nextMode;
+        boolean canAnimate = isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+        if (nextAccent != targetAccent) {
+            targetAccent = nextAccent;
+            if (fade != null) fade.cancel();
+            if (!canAnimate) {
+                accent = nextAccent;
+            } else {
+                fade = ValueAnimator.ofObject(new ArgbEvaluator(), accent, nextAccent);
+                fade.setDuration(220);
+                fade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        accent = (Integer) animation.getAnimatedValue();
+                        invalidate();
+                    }
+                });
+                fade.start();
             }
-        });
-        fade.start();
+        }
+        if (nextDiskTint != targetDiskTint) {
+            targetDiskTint = nextDiskTint;
+            if (tintFade != null) tintFade.cancel();
+            if (!canAnimate) {
+                diskTint = nextDiskTint;
+            } else {
+                tintFade = ValueAnimator.ofObject(new ArgbEvaluator(), diskTint, nextDiskTint);
+                tintFade.setDuration(220);
+                tintFade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        diskTint = (Integer) animation.getAnimatedValue();
+                        invalidate();
+                    }
+                });
+                tintFade.start();
+            }
+        }
+        if (modeChanged) syncSpinner();
+        invalidate();
     }
 
     void run(boolean value) {
         running = value;
-        removeCallbacks(frame);
-        if (value) post(frame);
+        syncSpinner();
+    }
+
+    private void syncSpinner() {
+        boolean needSpin = running && mode == MODE_BUSY;
+        if (needSpin) {
+            if (spinner == null) {
+                spinner = ValueAnimator.ofFloat(0f, 360f);
+                spinner.setDuration(1400);
+                spinner.setRepeatCount(ValueAnimator.INFINITE);
+                spinner.setInterpolator(new LinearInterpolator());
+                spinner.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        sweepAngle = (Float) animation.getAnimatedValue();
+                        invalidate();
+                    }
+                });
+            }
+            if (!spinner.isStarted()) spinner.start();
+        } else if (spinner != null) {
+            spinner.cancel();
+        }
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        run(running);
+        syncSpinner();
     }
 
     @Override protected void onDetachedFromWindow() {
-        removeCallbacks(frame);
+        if (spinner != null) spinner.cancel();
+        if (fade != null) fade.cancel();
+        if (tintFade != null) tintFade.cancel();
+        if (sink != null) sink.cancel();
         super.onDetachedFromWindow();
     }
 
-    private float radius() {
-        return Math.min(getWidth(), getHeight()) * 0.26f;
+    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int maxW = MeasureSpec.getSize(widthMeasureSpec);
+        int maxH = MeasureSpec.getSize(heightMeasureSpec);
+        int size = Math.round(preferredDp * density);
+        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && maxW > 0) {
+            size = Math.min(size, maxW);
+        }
+        if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && maxH > 0) {
+            size = Math.min(size, maxH);
+        }
+        int minSize = Math.round(112 * density);
+        if (size < minSize && MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.EXACTLY
+                && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.EXACTLY) {
+            size = minSize;
+        }
+        setMeasuredDimension(size, size);
     }
 
-    private void shade() {
-        float x = getWidth() / 2f, y = getHeight() / 2f, r = radius();
-        if (r <= 0) return;
-        fill.setShader(new LinearGradient(x - r, y - r, x + r, y + r, color, 0xFF4B2FD6, Shader.TileMode.CLAMP));
-        glyph.setStrokeWidth(r * 0.09f);
+    private float outerRadius() {
+        return Math.min(getWidth(), getHeight()) * 0.45f;
     }
 
-    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-        shade();
+    private float innerRadius() {
+        return outerRadius() * 0.70f;
     }
 
     private boolean inside(MotionEvent e) {
-        return Math.hypot(e.getX() - getWidth() / 2f, e.getY() - getHeight() / 2f) <= radius() * 1.1f;
+        return Math.hypot(e.getX() - getWidth() / 2f, e.getY() - getHeight() / 2f) <= outerRadius() * 1.05f;
     }
 
     private void press(boolean value) {
@@ -96,7 +193,7 @@ final class Orb extends View {
         down = value;
         if (sink != null) sink.cancel();
         sink = ValueAnimator.ofFloat(depth, value ? 1f : 0f);
-        sink.setDuration(90);
+        sink.setDuration(110);
         sink.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             public void onAnimationUpdate(ValueAnimator animation) {
                 depth = (Float) animation.getAnimatedValue();
@@ -134,6 +231,10 @@ final class Orb extends View {
         }
     }
 
+    @Override public boolean performClick() {
+        return super.performClick();
+    }
+
     @Override public boolean onHoverEvent(MotionEvent e) {
         boolean over = e.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT && inside(e);
         if (over != hovering) {
@@ -144,27 +245,82 @@ final class Orb extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
-        float x = getWidth() / 2f, y = getHeight() / 2f, r = radius();
-        float phase = (SystemClock.uptimeMillis() % PERIOD) / (float) PERIOD;
-        ring.setColor(color);
-        for (int i = 0; i < 3; i++) {
-            float k = (phase + i / 3f) % 1;
-            ring.setAlpha((int) (70 * (1 - k)));
-            c.drawCircle(x, y, r * (1 + 0.85f * k), ring);
-        }
-        float body = r * (1 - 0.045f * depth);
-        c.drawCircle(x, y, body, fill);
-        shadow.setColor(0xFF000000);
-        shadow.setAlpha((int) (28 * depth));
-        c.drawCircle(x, y, body, shadow);
-        float s = body * 0.36f;
-        c.save();
-        c.translate(x - s, y - s);
-        oval.set(0, 0, 2 * s, 2 * s);
-        c.drawArc(oval, -55, 290, false, glyph);
-        c.restore();
-        c.drawLine(x, y - s * 1.25f, x, y - s * 0.2f, glyph);
-    }
+        float cx = getWidth() / 2f;
+        float cy = getHeight() / 2f;
+        float outer = outerRadius();
+        float bodyBase = innerRadius();
+        if (outer <= 0f || bodyBase <= 0f) return;
 
-    private final android.graphics.RectF oval = new android.graphics.RectF();
+        trackPaint.setColor(border);
+        trackPaint.setStrokeWidth(Math.max(1f, 1.25f * density));
+        c.drawCircle(cx, cy, outer, trackPaint);
+
+        innerRingPaint.setColor(border);
+        innerRingPaint.setAlpha(110);
+        innerRingPaint.setStrokeWidth(Math.max(1f, 0.9f * density));
+        c.drawCircle(cx, cy, outer * 0.80f, innerRingPaint);
+
+        int tickCount = 48;
+        float tickInner = outer * 0.885f;
+        float tickOuter = outer * 0.938f;
+        for (int i = 0; i < tickCount; i++) {
+            double rad = Math.toRadians(i * (360.0 / tickCount) - 90.0);
+            float cos = (float) Math.cos(rad);
+            float sin = (float) Math.sin(rad);
+            boolean cardinal = i % 12 == 0;
+            boolean quarter = i % 4 == 0;
+            float r0 = cardinal ? outer * 0.832f : quarter ? outer * 0.860f : tickInner;
+            tickPaint.setStrokeWidth((cardinal ? 2.0f : 1.2f) * density);
+            if (mode == MODE_ACTIVE) {
+                tickPaint.setColor(accent);
+                tickPaint.setAlpha(cardinal ? 235 : quarter ? 150 : 85);
+            } else {
+                tickPaint.setColor(tickColor);
+                tickPaint.setAlpha(cardinal ? 225 : quarter ? 140 : 80);
+            }
+            c.drawLine(cx + cos * r0, cy + sin * r0, cx + cos * tickOuter, cy + sin * tickOuter, tickPaint);
+        }
+        tickPaint.setAlpha(255);
+
+        if (mode == MODE_ACTIVE || mode == MODE_ERROR) {
+            arcPaint.setColor(accent);
+            arcPaint.setStrokeWidth(2.6f * density);
+            oval.set(cx - outer, cy - outer, cx + outer, cy + outer);
+            c.drawArc(oval, -90f, 360f, false, arcPaint);
+        } else if (mode == MODE_BUSY) {
+            arcPaint.setColor(accent);
+            arcPaint.setStrokeWidth(2.8f * density);
+            oval.set(cx - outer, cy - outer, cx + outer, cy + outer);
+            c.drawArc(oval, sweepAngle - 90f, 92f, false, arcPaint);
+            arcPaint.setAlpha(90);
+            c.drawArc(oval, sweepAngle + 90f, 44f, false, arcPaint);
+            arcPaint.setAlpha(255);
+        }
+
+        float scale = 1f - 0.045f * depth;
+        float body = bodyBase * scale;
+
+        if (mode == MODE_ACTIVE) {
+            pulsePaint.setColor(accent);
+            pulsePaint.setAlpha(46);
+            pulsePaint.setStrokeWidth(5f * density);
+            c.drawCircle(cx, cy, body + 4.5f * density, pulsePaint);
+        }
+
+        diskPaint.setColor(mode == MODE_IDLE ? surface : diskTint);
+        c.drawCircle(cx, cy, body, diskPaint);
+
+        rimPaint.setColor(mode == MODE_IDLE ? border : accent);
+        rimPaint.setStrokeWidth((mode == MODE_IDLE ? 1.5f : 2.0f) * density);
+        rimPaint.setAlpha(mode == MODE_IDLE ? 255 : 200);
+        c.drawCircle(cx, cy, body, rimPaint);
+        rimPaint.setAlpha(255);
+
+        float glyphSize = body * 0.29f;
+        glyphPaint.setColor(mode == MODE_IDLE ? iconColor : accent);
+        glyphPaint.setStrokeWidth(Math.max(2.4f * density, body * 0.07f));
+        oval.set(cx - glyphSize, cy - glyphSize + glyphSize * 0.08f, cx + glyphSize, cy + glyphSize + glyphSize * 0.08f);
+        c.drawArc(oval, -52f, 284f, false, glyphPaint);
+        c.drawLine(cx, cy - glyphSize * 1.12f, cx, cy - glyphSize * 0.08f, glyphPaint);
+    }
 }

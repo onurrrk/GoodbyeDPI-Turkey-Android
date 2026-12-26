@@ -5,4 +5,9 @@
     <string name="channel_name">Bağlantı durumu</string>
     <string name="notif_stop">Bağlantıyı kes</string>
     <string name="perm_needed">Devam etmek için VPN izni gerekli.</string>
+    <string name="status_off">Kapalı</string>
+    <string name="timer_zero">00:00</string>
+    <string name="speed_format">%1$s/s</string>
+    <string name="rate_total_format">%1$s/s · %2$s</string>
+    <string name="version_format">GoodbyeDPI TR · v%1$s</string>
 </resources>

@@ -10,7 +10,9 @@ final class Desync {
     private static final int TLSREC = 0, TLSREC_SPLIT = 1, DISORDER = 2, TLSREC_DISORDER = 3, SPLIT = 4;
     private static final int PIECE_DELAY_MS = 30;
 
-    interface Ttl { boolean set(Socket s, int ttl); }
+    interface Ttl {
+        boolean set(Socket s, int ttl);
+    }
 
     private Desync() {}
 
@@ -27,16 +29,19 @@ final class Desync {
         if (strategy == TLSREC || strategy == TLSREC_SPLIT || strategy == TLSREC_DISORDER) {
             hello = splitRecord(hello, mid);
         }
-        if (strategy == TLSREC) {
+        if (strategy == TLSREC || mid <= 0 || mid >= hello.length) {
             out.write(hello);
             out.flush();
             return;
         }
         boolean lowered = (strategy == DISORDER || strategy == TLSREC_DISORDER) && ttl != null && ttl.set(up, 1);
-        out.write(hello, 0, mid);
-        out.flush();
-        pause();
-        if (lowered) ttl.set(up, 64);
+        try {
+            out.write(hello, 0, mid);
+            out.flush();
+            pause();
+        } finally {
+            if (lowered) ttl.set(up, 64);
+        }
         out.write(hello, mid, hello.length - mid);
         out.flush();
     }
@@ -63,12 +68,14 @@ final class Desync {
                 if (nameLength < 1 || p + 5 + nameLength > end) return null;
                 return new int[]{p + 5, nameLength};
             }
+            if (p + len > end) return null;
             p += len;
         }
         return null;
     }
 
     static byte[] splitRecord(byte[] d, int at) {
+        if (d.length < 5 || d[0] != 0x16) return d;
         int len = u16(d, 3);
         int first = at - 5;
         if (first <= 0 || first >= len || 5 + len > d.length) return d;

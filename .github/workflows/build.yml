@@ -44,8 +44,10 @@ jobs:
           go install "golang.org/x/mobile/cmd/gomobile@$GOMOBILE_COMMIT"
           go install "golang.org/x/mobile/cmd/gobind@$GOMOBILE_COMMIT"
           go get "golang.org/x/mobile/bind@$GOMOBILE_COMMIT"
+          mkdir -p "$GITHUB_WORKSPACE/localrepo/tr/motor/tun2socks/1.0.4"
           gomobile bind -target=android -androidapi 21 -trimpath -ldflags="-s -w" \
             -o "$GITHUB_WORKSPACE/localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar" ./engine
+          test -s "$GITHUB_WORKSPACE/localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar"
 
       - name: APK derle
         env:
@@ -56,16 +58,17 @@ jobs:
           export KEYSTORE="$RUNNER_TEMP/imza.keystore"
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           gradle assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk GoodbyeDPI-TR-1.0.0-beta.apk
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'lib/.*\.so'
+          cp app/build/outputs/apk/release/app-release.apk GoodbyeDPI-TR-1.0.1-beta.apk
           rm "$KEYSTORE"
 
       - name: Yayinla
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.0-beta >/dev/null 2>&1; then
-            gh release upload v1.0.0-beta GoodbyeDPI-TR-1.0.0-beta.apk --clobber
+          if gh release view v1.0.1-beta >/dev/null 2>&1; then
+            gh release upload v1.0.1-beta GoodbyeDPI-TR-1.0.1-beta.apk --clobber
           else
-            gh release create v1.0.0-beta GoodbyeDPI-TR-1.0.0-beta.apk \
-              --target "$GITHUB_SHA" --title "GoodbyeDPI TR 1.0.0-beta" --notes "1.0.0-beta"
+            gh release create v1.0.1-beta GoodbyeDPI-TR-1.0.1-beta.apk \
+              --target "$GITHUB_SHA" --title "GoodbyeDPI TR 1.0.1-beta" --notes "1.0.1-beta"
           fi

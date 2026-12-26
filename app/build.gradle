@@ -3,6 +3,8 @@ plugins {
 }
 
 def keystore = file(System.getenv('KEYSTORE') ?: '../goodbyedpi.keystore')
+def tun2socksAar = file("${rootDir}/localrepo/tr/motor/tun2socks/1.0.4/tun2socks-1.0.4.aar")
+def hasTun2socks = tun2socksAar.exists() && tun2socksAar.length() > 0
 
 android {
     namespace 'tr.goodbyedpi.app'
@@ -12,12 +14,18 @@ android {
         applicationId "tr.goodbyedpi.app"
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName "1.0.0-beta"
+        versionCode 2
+        versionName "1.0.1-beta"
         ndk { abiFilters "arm64-v8a", "armeabi-v7a", "x86", "x86_64" }
     }
 
     signingConfigs {
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
         release {
             storeFile keystore
             storePassword System.getenv('KEYSTORE_PASS')
@@ -27,6 +35,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debugConfig
+        }
         release {
             minifyEnabled false
             signingConfig keystore.exists() && System.getenv('KEYSTORE_PASS') ? signingConfigs.release : signingConfigs.debug
@@ -41,8 +52,20 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+
+    sourceSets {
+        main {
+            java {
+                if (hasTun2socks) {
+                    exclude 'engine/**'
+                }
+            }
+        }
+    }
 }
 
 dependencies {
-    implementation 'tr.motor:tun2socks:1.0.4'
+    if (hasTun2socks) {
+        implementation 'tr.motor:tun2socks:1.0.4'
+    }
 }

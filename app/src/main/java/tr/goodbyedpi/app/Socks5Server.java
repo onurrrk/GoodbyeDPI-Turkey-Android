@@ -1,5 +1,6 @@
 package tr.goodbyedpi.app;
 
+import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -21,6 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 
 final class Socks5Server {
@@ -29,6 +31,7 @@ final class Socks5Server {
     private static final int HELLO_BUFFER = 16389;
     private static final int DATAGRAM_BUFFER = 8192;
     private static final int MAX_FLOWS = 64;
+    private static final int BRIDGE_TIMEOUT_MS = 300000;
 
     interface Protector {
         boolean protect(Socket s);
@@ -62,8 +65,14 @@ final class Socks5Server {
     }
 
     int start() throws IOException {
-        server = new ServerSocket();
-        server.bind(new InetSocketAddress(HOST, 0), 256);
+        ServerSocket created = new ServerSocket();
+        try {
+            created.bind(new InetSocketAddress(HOST, 0), 256);
+        } catch (IOException e) {
+            close(created);
+            throw e;
+        }
+        server = created;
         running = true;
         pool.execute(new Runnable() {
             public void run() { acceptLoop(); }
@@ -77,7 +86,7 @@ final class Socks5Server {
         for (Closeable c : open) close(c);
         open.clear();
         overrides.clear();
-        pool.shutdown();
+        pool.shutdownNow();
     }
 
     void override(int clientPort, Integer value) {
@@ -93,10 +102,11 @@ final class Socks5Server {
                     public void run() { handle(client); }
                 });
             } catch (IOException e) {
-                if (!running || server.isClosed()) return;
+                if (!running || server == null || server.isClosed()) return;
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
             } catch (RuntimeException e) {
@@ -128,8 +138,18 @@ final class Socks5Server {
             OutputStream out = client.getOutputStream();
 
             if (in.readUnsignedByte() != 5) return;
-            in.readFully(new byte[in.readUnsignedByte()]);
+            int methodCount = in.readUnsignedByte();
+            boolean supportsNoAuth = false;
+            for (int i = 0; i < methodCount; i++) {
+                if (in.readUnsignedByte() == 0) supportsNoAuth = true;
+            }
+            if (!supportsNoAuth) {
+                out.write(new byte[]{5, (byte) 0xFF});
+                out.flush();
+                return;
+            }
             out.write(new byte[]{5, 0});
+            out.flush();
 
             if (in.readUnsignedByte() != 5) return;
             int command = in.readUnsignedByte();
@@ -142,7 +162,12 @@ final class Socks5Server {
                 in.readFully(raw);
                 address = InetAddress.getByAddress(raw);
             } else if (type == 3) {
-                byte[] raw = new byte[in.readUnsignedByte()];
+                int len = in.readUnsignedByte();
+                if (len <= 0) {
+                    reply(out, 8, 0);
+                    return;
+                }
+                byte[] raw = new byte[len];
                 in.readFully(raw);
                 name = new String(raw, "US-ASCII");
             } else {
@@ -161,14 +186,17 @@ final class Socks5Server {
                 return;
             }
 
-            if (address == null) address = resolve(name);
-            if (address == null) {
-                reply(out, 4, 0);
-                return;
+            InetSocketAddress target;
+            if (port == 53) {
+                target = new InetSocketAddress(InetAddress.getByName(dnsHost), dnsPort);
+            } else {
+                if (address == null) address = resolve(name);
+                if (address == null) {
+                    reply(out, 4, 0);
+                    return;
+                }
+                target = new InetSocketAddress(address, port);
             }
-            InetSocketAddress target = port == 53
-                    ? new InetSocketAddress(InetAddress.getByName(dnsHost), dnsPort)
-                    : new InetSocketAddress(address, port);
 
             up = new Socket();
             up.bind(null);
@@ -182,6 +210,8 @@ final class Socks5Server {
             }
             up.setTcpNoDelay(true);
             up.setKeepAlive(true);
+            up.setSoTimeout(BRIDGE_TIMEOUT_MS);
+            client.setSoTimeout(BRIDGE_TIMEOUT_MS);
             Integer forced = overrides.get(client.getPort());
             reply(out, 0, 0);
 
@@ -211,7 +241,7 @@ final class Socks5Server {
             }
         } catch (SocketTimeoutException ignored) {
         }
-        client.setSoTimeout(0);
+        client.setSoTimeout(BRIDGE_TIMEOUT_MS);
         if (n > 0) {
             Desync.send(up, buffer, n, chosen, ttl);
             if (counted) sent.addAndGet(n);
@@ -251,8 +281,9 @@ final class Socks5Server {
                 out.write(buffer, 0, n);
                 if (counter != null) counter.addAndGet(n);
             }
-            to.shutdownOutput();
-        } catch (IOException e) {
+            out.flush();
+            if (!to.isClosed() && !to.isOutputShutdown()) to.shutdownOutput();
+        } catch (IOException | RuntimeException e) {
             close(from);
             close(to);
         }
@@ -303,7 +334,9 @@ final class Socks5Server {
                 }
                 target = InetAddress.getByName(dnsHost);
             } else if (type == 3) {
-                target = resolve(new String(d, 5, d[4] & 0xFF, "US-ASCII"));
+                int nameLen = d[4] & 0xFF;
+                if (nameLen <= 0 || 5 + nameLen > offset - 2) return;
+                target = resolve(new String(d, 5, nameLen, "US-ASCII"));
                 if (target == null) return;
             } else {
                 target = InetAddress.getByAddress(Arrays.copyOfRange(d, 4, type == 1 ? 8 : 20));
@@ -325,30 +358,36 @@ final class Socks5Server {
             protector.protect(flow);
             flow.setSoTimeout(dns ? 10000 : 90000);
             flows.put(key, flow);
-            pool.execute(new Runnable() {
-                public void run() {
-                    byte[] buffer = new byte[DATAGRAM_BUFFER];
-                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                    try {
-                        while (running) {
-                            packet.setLength(buffer.length);
-                            flow.receive(packet);
-                            answer(header, buffer, packet.getLength());
-                            received.addAndGet(packet.getLength());
+            try {
+                pool.execute(new Runnable() {
+                    public void run() {
+                        byte[] buffer = new byte[DATAGRAM_BUFFER];
+                        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                        try {
+                            while (running) {
+                                packet.setLength(buffer.length);
+                                flow.receive(packet);
+                                answer(header, buffer, packet.getLength());
+                                received.addAndGet(packet.getLength());
+                            }
+                        } catch (IOException | RuntimeException ignored) {
+                        } finally {
+                            flows.remove(key, flow);
+                            release(flow);
                         }
-                    } catch (IOException | RuntimeException ignored) {
-                    } finally {
-                        flows.remove(key, flow);
-                        release(flow);
                     }
-                }
-            });
+                });
+            } catch (RuntimeException e) {
+                flows.remove(key, flow);
+                release(flow);
+                return null;
+            }
             return flow;
         }
 
         private void answer(byte[] header, byte[] payload, int length) throws IOException {
             SocketAddress back = client;
-            if (back == null) return;
+            if (back == null || relay.isClosed()) return;
             byte[] out = Arrays.copyOf(header, header.length + length);
             System.arraycopy(payload, 0, out, header.length, length);
             relay.send(new DatagramPacket(out, out.length, back));
@@ -380,23 +419,43 @@ final class Socks5Server {
     }
 
     private InetAddress resolve(String host) {
+        if (host == null || host.isEmpty()) return null;
+        if (isIpLiteral(host)) {
+            try {
+                return InetAddress.getByName(host);
+            } catch (IOException e) {
+                return null;
+            }
+        }
+        int txId = ThreadLocalRandom.current().nextInt(1, 65536);
         try (DatagramSocket s = new DatagramSocket()) {
             protector.protect(s);
-            byte[] query = dnsQuery(host);
-            DatagramPacket question = new DatagramPacket(query, query.length, InetAddress.getByName(dnsHost), dnsPort);
-            byte[] response = new byte[1500];
-            DatagramPacket packet = new DatagramPacket(response, response.length);
-            for (int wait : new int[]{800, 1700}) {
-                s.setSoTimeout(wait);
-                s.send(question);
-                try {
-                    s.receive(packet);
-                } catch (SocketTimeoutException e) {
-                    continue;
+            byte[] query = dnsQuery(host, txId);
+            if (query != null) {
+                DatagramPacket question = new DatagramPacket(query, query.length, InetAddress.getByName(dnsHost), dnsPort);
+                byte[] response = new byte[1500];
+                DatagramPacket packet = new DatagramPacket(response, response.length);
+                for (int wait : new int[]{800, 1700}) {
+                    s.setSoTimeout(wait);
+                    s.send(question);
+                    long deadline = System.currentTimeMillis() + wait;
+                    while (System.currentTimeMillis() < deadline) {
+                        try {
+                            int remaining = (int) Math.max(50, deadline - System.currentTimeMillis());
+                            s.setSoTimeout(remaining);
+                            packet.setLength(response.length);
+                            s.receive(packet);
+                        } catch (SocketTimeoutException e) {
+                            break;
+                        }
+                        if (packet.getLength() < 12) continue;
+                        int replyId = ((response[0] & 0xFF) << 8) | (response[1] & 0xFF);
+                        if (replyId != txId) continue;
+                        InetAddress a = parseA(response, packet.getLength());
+                        if (a != null) return a;
+                        return null;
+                    }
                 }
-                InetAddress a = parseA(response, packet.getLength());
-                if (a != null) return a;
-                break;
             }
         } catch (IOException | RuntimeException ignored) {
         }
@@ -407,11 +466,24 @@ final class Socks5Server {
         }
     }
 
-    static byte[] dnsQuery(String host) throws IOException {
-        java.io.ByteArrayOutputStream q = new java.io.ByteArrayOutputStream();
-        q.write(new byte[]{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
+    private static boolean isIpLiteral(String host) {
+        if (host.indexOf(':') >= 0) return true;
+        int dots = 0;
+        for (int i = 0; i < host.length(); i++) {
+            char ch = host.charAt(i);
+            if (ch == '.') dots++;
+            else if (ch < '0' || ch > '9') return false;
+        }
+        return dots == 3;
+    }
+
+    static byte[] dnsQuery(String host, int txId) throws IOException {
+        ByteArrayOutputStream q = new ByteArrayOutputStream();
+        q.write(new byte[]{(byte) (txId >> 8), (byte) txId, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0});
         for (String part : host.split("\\.")) {
+            if (part.isEmpty()) continue;
             byte[] label = part.getBytes("US-ASCII");
+            if (label.length > 63) return null;
             q.write(label.length);
             q.write(label);
         }
@@ -420,13 +492,16 @@ final class Socks5Server {
     }
 
     static byte[] emptyAaaaReply(byte[] q) {
-        if (q.length < 17 || q[4] != 0 || q[5] != 1) return null;
+        if (q.length < 17 || (q[2] & 0x80) != 0 || q[4] != 0 || q[5] != 1) return null;
         int p = 12;
         while (p < q.length && q[p] != 0) {
-            if ((q[p] & 0xC0) != 0) return null;
-            p += 1 + (q[p] & 0xFF);
+            int labelLen = q[p] & 0xFF;
+            if ((labelLen & 0xC0) != 0 || labelLen > 63) return null;
+            p += 1 + labelLen;
         }
-        if (p + 5 > q.length || q[p + 1] != 0 || q[p + 2] != 28) return null;
+        if (p + 5 > q.length || q[p] != 0) return null;
+        if (q[p + 1] != 0 || q[p + 2] != 28) return null;
+        if (q[p + 3] != 0 || q[p + 4] != 1) return null;
         byte[] r = Arrays.copyOf(q, p + 5);
         r[2] = (byte) 0x81;
         r[3] = (byte) 0x80;
@@ -437,17 +512,22 @@ final class Socks5Server {
     static InetAddress parseA(byte[] d, int len) {
         try {
             if (len < 12) return null;
+            if ((d[2] & 0x80) == 0 || (d[3] & 0x0F) != 0) return null;
             int questions = ((d[4] & 0xFF) << 8) | (d[5] & 0xFF);
             int answers = ((d[6] & 0xFF) << 8) | (d[7] & 0xFF);
             int p = 12;
-            for (int i = 0; i < questions; i++) p = skipName(d, p, len) + 4;
+            for (int i = 0; i < questions; i++) {
+                p = skipName(d, p, len) + 4;
+                if (p > len) return null;
+            }
             for (int i = 0; i < answers; i++) {
                 p = skipName(d, p, len);
                 if (p + 10 > len) return null;
                 int type = ((d[p] & 0xFF) << 8) | (d[p + 1] & 0xFF);
                 int size = ((d[p + 8] & 0xFF) << 8) | (d[p + 9] & 0xFF);
                 p += 10;
-                if (type == 1 && size == 4 && p + 4 <= len) {
+                if (p + size > len) return null;
+                if (type == 1 && size == 4) {
                     return InetAddress.getByAddress(Arrays.copyOfRange(d, p, p + 4));
                 }
                 p += size;
@@ -462,6 +542,7 @@ final class Socks5Server {
             int l = d[p] & 0xFF;
             if (l == 0) return p + 1;
             if ((l & 0xC0) == 0xC0) return p + 2;
+            if (l > 63) return len;
             p += 1 + l;
         }
         return len;
