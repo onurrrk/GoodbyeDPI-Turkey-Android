@@ -1,0 +1,9 @@
+out/
+build/
+app/build/
+.gradle/
+local.properties
+*.keystore
+*.jks
+*.apk
+localrepo/**/*.aar
