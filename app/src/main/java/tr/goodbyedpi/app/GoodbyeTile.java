@@ -9,29 +9,24 @@ import android.service.quicksettings.TileService;
 
 @TargetApi(24)
 public class GoodbyeTile extends TileService {
-    private static GoodbyeTile bound;
+    private static GoodbyeTile last;
 
     static void refresh() {
-        if (bound != null) bound.sync();
+        if (last != null) last.sync();
     }
 
     @Override public void onTileAdded() {
-        bound = this;
+        last = this;
         sync();
     }
 
     @Override public void onStartListening() {
-        bound = this;
+        last = this;
         sync();
     }
 
     @Override public void onTileRemoved() {
-        bound = null;
-    }
-
-    @Override public void onDestroy() {
-        if (bound == this) bound = null;
-        super.onDestroy();
+        last = null;
     }
 
     @Override public void onClick() {
@@ -78,6 +73,9 @@ public class GoodbyeTile extends TileService {
         } else {
             t.setLabel(starting ? text : state == GoodbyeVpnService.OFF ? "GoodbyeDPI" : "GoodbyeDPI · " + text);
         }
-        t.updateTile();
+        try {
+            t.updateTile();
+        } catch (RuntimeException ignored) {
+        }
     }
 }

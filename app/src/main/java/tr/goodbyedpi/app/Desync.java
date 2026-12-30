@@ -6,8 +6,8 @@ import java.net.Socket;
 import java.util.Arrays;
 
 final class Desync {
-    static final int COUNT = 5;
     private static final int TLSREC = 0, TLSREC_SPLIT = 1, DISORDER = 2, TLSREC_DISORDER = 3, SPLIT = 4;
+    static final int COUNT = SPLIT + 1;
     private static final int PIECE_DELAY_MS = 30;
 
     interface Ttl { boolean set(Socket s, int ttl); }

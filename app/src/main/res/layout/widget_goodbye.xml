@@ -3,24 +3,27 @@
     android:id="@+id/w_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
+    android:background="@drawable/widget_off"
     android:gravity="center"
-    android:padding="6dp"
-    android:background="@drawable/widget_off">
+    android:orientation="vertical"
+    android:padding="8dp">
 
     <ImageView
-        android:layout_width="26dp"
-        android:layout_height="26dp"
-        android:src="@drawable/ic_shield"
-        android:contentDescription="@string/app_name"/>
+        android:id="@+id/w_icon"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:contentDescription="@string/app_name"
+        android:src="@drawable/ic_shield" />
 
     <TextView
         android:id="@+id/w_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
-        android:text="Kapalı"
-        android:textColor="#FFFFFF"
-        android:textSize="10sp"
-        android:gravity="center"/>
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="@string/status_off"
+        android:textColor="#F2F4F7"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 </LinearLayout>

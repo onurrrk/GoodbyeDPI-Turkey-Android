@@ -12,22 +12,31 @@ public class GoodbyeWidget extends AppWidgetProvider {
     private static final String ACTION_TOGGLE = "tr.goodbyedpi.TOGGLE";
 
     @Override public void onUpdate(Context c, AppWidgetManager manager, int[] ids) {
-        for (int id : ids) update(c, manager, id);
+        try {
+            for (int id : ids) update(c, manager, id);
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static void update(Context c, AppWidgetManager manager, int id) {
         int state = GoodbyeVpnService.state();
         RemoteViews views = new RemoteViews(c.getPackageName(), R.layout.widget_goodbye);
         views.setTextViewText(R.id.w_title, Labels.shortText(state));
-        views.setInt(R.id.w_root, "setBackgroundResource", state == GoodbyeVpnService.CONNECTED || state == GoodbyeVpnService.STARTING
-                ? R.drawable.widget_on : R.drawable.widget_off);
+        int background = R.drawable.widget_off;
+        if (state == GoodbyeVpnService.CONNECTED || state == GoodbyeVpnService.STARTING) {
+            background = R.drawable.widget_on;
+        } else if (state == GoodbyeVpnService.PROBLEM || state == GoodbyeVpnService.OFFLINE) {
+            background = R.drawable.widget_warn;
+        }
+        views.setInt(R.id.w_root, "setBackgroundResource", background);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         boolean granted = c.getSharedPreferences(GoodbyeVpnService.PREFS, Context.MODE_PRIVATE)
                 .getBoolean(GoodbyeVpnService.PREF_GRANTED, false);
         PendingIntent click = state == GoodbyeVpnService.OFF && !granted
                 ? PendingIntent.getActivity(c, 1, MainActivity.connectIntent(c), flags)
                 : PendingIntent.getBroadcast(c, 0,
-                        new Intent(c, GoodbyeWidget.class).setAction(ACTION_TOGGLE), flags);
+                        new Intent(c, GoodbyeWidget.class).setAction(ACTION_TOGGLE)
+                                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), flags);
         views.setOnClickPendingIntent(R.id.w_root, click);
         manager.updateAppWidget(id, views);
     }

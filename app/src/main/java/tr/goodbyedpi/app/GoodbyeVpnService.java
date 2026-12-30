@@ -8,11 +8,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -24,9 +27,13 @@ import android.system.Os;
 import android.system.OsConstants;
 
 import java.io.FileDescriptor;
+import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,8 +53,30 @@ public class GoodbyeVpnService extends VpnService {
     private static final String PREF_STRATEGY = "strategy";
     private static final String CHANNEL = "goodbyedpi";
     private static final String ACTION_START = "start", ACTION_STOP = "stop", ACTION_RESTART = "restart";
-    private static final int ID_STATUS = 1, ID_ERROR = 2, MTU = 1500, DNS_PORT = 1253;
-    private static final String DNS_HOST = "77.88.8.8";
+    private static final int ID_STATUS = 1, ID_ERROR = 2, MTU = 1500;
+    private static final String TUNNEL_ADDRESS = "172.31.255.254", TUNNEL_DNS = "172.31.255.253";
+    static final String PREF_DNS = "dns";
+    private static final String PREF_DNS_ORDER = "dns_order_2", PREF_DNS_VERIFIED = "dns_verified";
+    private static final String CHECK_HOST = "discord.com";
+    static final String[] DNS_FLAGS = {"\uD83C\uDDF7\uD83C\uDDFA", "\uD83C\uDDE8\uD83C\uDDED", "\uD83C\uDDFA\uD83C\uDDF8", "\uD83C\uDDFA\uD83C\uDDF8", "\uD83C\uDDE8\uD83C\uDDFE", "\uD83C\uDDE9\uD83C\uDDEA"};
+    static final String[] DNS_NAMES = {"Rusya (Yandex)", "İsviçre (Quad9)", "ABD (OpenDNS)", "ABD (Cloudflare)", "Kıbrıs (AdGuard)", "Almanya (DNS.SB)"};
+    private static final String[][] DNS_HOSTS = {
+            {"77.88.8.8", "77.88.8.1"},
+            {"9.9.9.10", "149.112.112.10"},
+            {"208.67.222.222", "208.67.220.220"},
+            {"1.1.1.1", "1.0.0.1"},
+            {"94.140.14.140", "94.140.14.141"},
+            {"185.222.222.222", "45.11.45.11"}};
+    private static final int[] DNS_PORTS = {1253, 9953, 5353, 53, 5353, 53};
+    private static final int[] AUTO_ORDER = {0, 1, 2, 4, 3, 5};
+
+    static void migrateDns(Context c) {
+        SharedPreferences preferences = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (preferences.getBoolean(PREF_DNS_ORDER, false)) return;
+        int choice = preferences.getInt(PREF_DNS, -1);
+        int moved = choice == 5 ? 3 : choice == 3 || choice == 4 ? choice + 1 : choice;
+        preferences.edit().putInt(PREF_DNS, moved).putBoolean(PREF_DNS_ORDER, true).apply();
+    }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
@@ -59,14 +88,62 @@ public class GoodbyeVpnService extends VpnService {
     private static volatile String error;
     private static GoodbyeVpnService instance;
     private static boolean cancelled;
+    private static boolean interfaceOpen;
 
     private Session session;
     private long sent, received, sentSpeed, receivedSpeed, sampled;
+    private String shownText;
     private final Runnable meter = new Runnable() {
         public void run() { measure(); }
     };
 
     static int state() { return state; }
+    private static volatile int liveDns = -1;
+    private volatile int liveServer;
+    static int activeDns() { return liveDns; }
+
+    private int[] findDns(Session asking) {
+        SharedPreferences preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int[] order = automaticDns()
+                ? DnsSearch.preferring(AUTO_ORDER, preferences.getInt(PREF_DNS_VERIFIED, -1))
+                : new int[]{preferences.getInt(PREF_DNS, -1)};
+        for (int n : order) {
+            for (int server = 0; server < DNS_HOSTS[n].length; server++) {
+                if (asking.dead) return null;
+                if (answers(n, server)) return new int[]{n, server};
+            }
+        }
+        return null;
+    }
+
+
+    private boolean automaticDns() {
+        int choice = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_DNS, -1);
+        return choice < 0 || choice >= DNS_HOSTS.length;
+    }
+
+    private boolean answers(int n, int server) {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            protect(socket);
+            byte[] query = Socks5Server.dnsQuery(CHECK_HOST);
+            socket.connect(InetAddress.getByName(DNS_HOSTS[n][server]), DNS_PORTS[n]);
+            socket.setSoTimeout(1200);
+            socket.send(new DatagramPacket(query, query.length));
+            byte[] reply = new byte[1500];
+            DatagramPacket packet = new DatagramPacket(reply, reply.length);
+            socket.receive(packet);
+            return packet.getLength() > 12 && reply[0] == query[0] && reply[1] == query[1]
+                    && (reply[3] & 0x0F) == 0
+                    && DnsSearch.usable(Socks5Server.parseA(reply, packet.getLength()));
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+    }
+    private static volatile long liveSent, liveReceived, liveSentSpeed, liveReceivedSpeed;
+    static long receivedBytes() { return liveReceived; }
+    static long sentBytes() { return liveSent; }
+    static long sentSpeed() { return liveSentSpeed; }
+    static long receivedSpeed() { return liveReceivedSpeed; }
     static long since() { return since; }
     static String error() { return error; }
     static void observe(Runnable r) { OBSERVERS.addIfAbsent(r); }
@@ -99,7 +176,8 @@ public class GoodbyeVpnService extends VpnService {
             return;
         }
         final Context app = c.getApplicationContext();
-        final int ticket = ++request;
+        begin(app);
+        final int ticket = request;
         warm();
         CHECK.execute(new Runnable() {
             public void run() {
@@ -114,12 +192,11 @@ public class GoodbyeVpnService extends VpnService {
                 final boolean broken = failed;
                 MAIN.post(new Runnable() {
                     public void run() {
-                        if (ticket == request && state == OFF) {
+                        if (ticket == request && state == STARTING) {
                             if (!broken && permission == null) {
-                                begin(app);
                                 launch(app);
                             } else {
-                                error = null;
+                                stop(app);
                                 if (broken) error = "Bu cihaz VPN bağlantısına izin vermiyor";
                                 else app.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                                         .putBoolean(PREF_GRANTED, false).apply();
@@ -166,7 +243,9 @@ public class GoodbyeVpnService extends VpnService {
         }
     }
 
-    static void restart(Context c) { command(c, ACTION_RESTART); }
+    static void restart(Context c) {
+        if (instance != null && instance.session != null) command(c, ACTION_RESTART);
+    }
 
     private static void command(Context c, String action) {
         if (state == OFF) return;
@@ -196,11 +275,12 @@ public class GoodbyeVpnService extends VpnService {
                 return START_NOT_STICKY;
             }
             session.dead = true;
-            ENGINE.execute(session.closer());
+            ENGINE.execute(session.closer(false));
             session = null;
         }
         boolean fresh = session == null;
         if (fresh) {
+            liveSent = liveReceived = liveSentSpeed = liveReceivedSpeed = 0;
             session = new Session();
             since = 0;
             error = null;
@@ -229,7 +309,9 @@ public class GoodbyeVpnService extends VpnService {
     @Override
     public void onRevoke() {
         preferences().edit().putBoolean(PREF_GRANTED, false).apply();
-        halt();
+        MAIN.post(new Runnable() {
+            public void run() { halt(); }
+        });
     }
 
     private void halt() {
@@ -252,7 +334,7 @@ public class GoodbyeVpnService extends VpnService {
         since = 0;
         state = OFF;
         announce();
-        if (old != null) ENGINE.execute(old.closer());
+        if (old != null) ENGINE.execute(old.closer(true));
         stopForeground(true);
         manager().cancel(ID_STATUS);
     }
@@ -262,9 +344,9 @@ public class GoodbyeVpnService extends VpnService {
     }
 
     private static void announce(Context c) {
+        if (Build.VERSION.SDK_INT >= 24) GoodbyeTile.refresh();
         for (Runnable r : OBSERVERS) r.run();
         GoodbyeWidget.refreshAll(c);
-        if (Build.VERSION.SDK_INT >= 24) GoodbyeTile.refresh();
     }
 
     private NotificationManager manager() {
@@ -289,8 +371,7 @@ public class GoodbyeVpnService extends VpnService {
         String title, text;
         if (state == CONNECTED) {
             title = "GoodbyeDPI TR Bağlısınız";
-            text = "↓ " + size(received) + " | " + size(receivedSpeed) + "/s  ↑ "
-                    + size(sent) + " | " + size(sentSpeed) + "/s";
+            text = traffic();
         } else if (state == PROBLEM) {
             title = "Bağlantı doğrulanamadı";
             text = "Otomatik olarak yeniden deneniyor";
@@ -301,6 +382,7 @@ public class GoodbyeVpnService extends VpnService {
             title = "Bağlanıyor…";
             text = "Bağlantı doğrulanıyor";
         }
+        shownText = text;
         PendingIntent stop = PendingIntent.getService(this, 1,
                 new Intent(this, GoodbyeVpnService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -336,13 +418,29 @@ public class GoodbyeVpnService extends VpnService {
         sent = up;
         received = down;
         sampled = now;
-        if (((PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) {
-            manager().notify(ID_STATUS, status());
+        liveSent = up;
+        liveReceived = down;
+        liveSentSpeed = sentSpeed;
+        liveReceivedSpeed = receivedSpeed;
+        if (((PowerManager) getSystemService(POWER_SERVICE)).isInteractive() && !traffic().equals(shownText)) {
+            show(ID_STATUS, status());
         }
         MAIN.postDelayed(meter, 1000);
     }
 
-    private static String size(long bytes) {
+    private String traffic() {
+        return "↓ " + size(received) + " | " + size(receivedSpeed) + "/s  ↑ "
+                + size(sent) + " | " + size(sentSpeed) + "/s";
+    }
+
+    private void show(int id, Notification notification) {
+        try {
+            manager().notify(id, notification);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    static String size(long bytes) {
         String[] units = {"B", "KB", "MB", "GB", "TB"};
         double value = bytes;
         int unit = 0;
@@ -372,7 +470,7 @@ public class GoodbyeVpnService extends VpnService {
         shutdown();
         error = message;
         announce();
-        manager().notify(ID_ERROR, builder()
+        show(ID_ERROR, builder()
                 .setContentTitle("Bağlantı başlatılamadı")
                 .setContentText(message)
                 .setStyle(new Notification.BigTextStyle().bigText(message))
@@ -401,25 +499,38 @@ public class GoodbyeVpnService extends VpnService {
             };
         }
 
-        Runnable closer() {
+        Runnable closer(final boolean disconnect) {
             return new Runnable() {
-                public void run() { close(); }
+                public void run() { close(disconnect); }
             };
         }
 
         private void open() {
             if (dead) return;
             try {
-                socks = new Socks5Server(protector(), ttl(), DNS_HOST, DNS_PORT);
+                int[] found = findDns(this);
+                if (dead) return;
+                int choice = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_DNS, -1);
+                liveDns = found != null ? found[0] : choice >= 0 && choice < DNS_HOSTS.length ? choice : 0;
+                liveServer = found != null ? found[1] : 0;
+                socks = new Socks5Server(protector(), ttl(), DNS_HOSTS[liveDns][liveServer], DNS_PORTS[liveDns]);
                 socks.strategy = preferences().getInt(PREF_STRATEGY, 0) % Desync.COUNT;
+                socks.discordOnly = preferences().getBoolean(PREF_DISCORD_ONLY, true);
+                if (socks.discordOnly) {
+                    socks.tunnelDns = TUNNEL_DNS;
+                    refreshPlainDns();
+                }
                 port = socks.start();
-                ParcelFileDescriptor descriptor = establish();
+                if (dead) return;
+                ParcelFileDescriptor descriptor = establish(socks.discordOnly);
                 preferences().edit().putBoolean(PREF_GRANTED, descriptor != null).apply();
                 if (descriptor == null) {
                     abort("VPN izni verilmemiş. Uygulamayı açıp daireye dokun.");
                     return;
                 }
                 tun = descriptor.detachFd();
+                interfaceOpen = true;
+                if (dead) return;
                 Key key = new Key();
                 key.setDevice("fd://" + tun);
                 key.setProxy("socks5://" + Socks5Server.HOST + ":" + port);
@@ -440,32 +551,84 @@ public class GoodbyeVpnService extends VpnService {
             });
         }
 
-        private ParcelFileDescriptor establish() throws PackageManager.NameNotFoundException {
+        private ParcelFileDescriptor establish(boolean discordOnly) throws PackageManager.NameNotFoundException {
             Builder b = new Builder()
                     .setSession("GoodbyeDPI")
                     .setMtu(MTU)
-                    .addAddress("172.31.255.254", 32)
-                    .addDnsServer(DNS_HOST);
+                    .addAddress(TUNNEL_ADDRESS, 32)
+                    .addDnsServer(discordOnly ? TUNNEL_DNS : DNS_HOSTS[liveDns][liveServer]);
             boolean limited = false;
-            if (preferences().getBoolean(PREF_DISCORD_ONLY, true)) {
-                for (String app : new String[]{"com.discord", "com.discord.canary", "com.discord.ptb"}) {
+            if (discordOnly) {
+                Set<String> apps = new HashSet<>();
+                Collections.addAll(apps, "com.discord", "com.discord.canary", "com.discord.ptb");
+                apps.addAll(browsers());
+                apps.remove(getPackageName());
+                for (String app : apps) {
                     try {
                         b.addAllowedApplication(app);
                         limited = true;
                     } catch (PackageManager.NameNotFoundException ignored) {
                     }
                 }
+                b.addRoute(TUNNEL_DNS, 32);
             }
-            if (limited) {
-                b.addRoute("0.0.0.0", 0);
-            } else {
-                b.addDisallowedApplication(getPackageName());
-                for (long[] route : Routes.publicOnly()) {
-                    b.addRoute(Routes.text(route[0]), (int) route[1]);
-                }
+            if (!limited) b.addDisallowedApplication(getPackageName());
+            for (long[] route : Routes.publicOnly()) {
+                b.addRoute(Routes.text(route[0]), (int) route[1]);
             }
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false);
             return b.establish();
+        }
+
+        private Set<String> browsers() {
+            Set<String> found = new HashSet<>();
+            for (String address : new String[]{"http://www.example.com", "https://www.example.com"}) {
+                Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(address))
+                        .addCategory(Intent.CATEGORY_BROWSABLE);
+                try {
+                    for (ResolveInfo info : getPackageManager().queryIntentActivities(view,
+                            PackageManager.MATCH_ALL | PackageManager.GET_RESOLVED_FILTER)) {
+                        if (info.activityInfo != null && info.filter != null
+                                && info.filter.countDataAuthorities() == 0) {
+                            found.add(info.activityInfo.packageName);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+            return found;
+        }
+
+        private void refreshPlainDns() {
+            Socks5Server server = socks;
+            if (server == null || !server.discordOnly) return;
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                InetAddress found = Build.VERSION.SDK_INT >= 23 ? dnsOf(cm, cm.getActiveNetwork()) : null;
+                if (found == null) {
+                    for (Network network : cm.getAllNetworks()) {
+                        found = dnsOf(cm, network);
+                        if (found != null) break;
+                    }
+                }
+                if (found != null) server.plainDns = found;
+            } catch (RuntimeException ignored) {
+            }
+        }
+
+        private InetAddress dnsOf(ConnectivityManager cm, Network network) {
+            if (network == null) return null;
+            NetworkCapabilities capabilities = cm.getNetworkCapabilities(network);
+            if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null;
+            LinkProperties link = cm.getLinkProperties(network);
+            if (link == null) return null;
+            InetAddress other = null;
+            for (InetAddress address : link.getDnsServers()) {
+                if (address instanceof Inet4Address) return address;
+                if (other == null) other = address;
+            }
+            return other;
         }
 
         private void watch() {
@@ -474,20 +637,87 @@ public class GoodbyeVpnService extends VpnService {
                 @Override public void onAvailable(Network network) {
                     networks.add(network);
                     failures = 0;
+                    refreshPlainDns();
                     if (state == OFFLINE) publish(STARTING);
                     schedule(0);
                 }
 
                 @Override public void onLost(Network network) {
                     networks.remove(network);
-                    if (networks.isEmpty()) publish(OFFLINE);
+                    refreshPlainDns();
+                    if (networks.isEmpty()) {
+                        publish(OFFLINE);
+                    } else {
+                        failures = 0;
+                        schedule(500);
+                    }
+                }
+
+                @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+                    refreshPlainDns();
                 }
             };
             schedule(1500);
+            socks.dnsStalled = new Runnable() {
+                public void run() {
+                    synchronized (Session.this) {
+                        if (dead || prober == null || prober.isShutdown()) return;
+                        prober.execute(new Runnable() {
+                            public void run() {
+                                if (checkDns()) schedule(0);
+                            }
+                        });
+                    }
+                }
+            };
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             cm.registerNetworkCallback(new NetworkRequest.Builder()
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build(), callback);
+        }
+
+        private boolean checkDns() {
+            try {
+                if (dead || networks.isEmpty() || socks == null || liveDns < 0) return false;
+                if (answers(liveDns, liveServer)) return false;
+                int[] found = findDns(this);
+                if (found == null || dead) return false;
+                useDns(found[0], found[1]);
+                return true;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+
+        private void useDns(int dns, int server) {
+            liveDns = dns;
+            liveServer = server;
+            socks.useDns(DNS_HOSTS[dns][server], DNS_PORTS[dns]);
+        }
+
+        private int searchVerifiedDns() {
+            int previousDns = liveDns, previousServer = liveServer;
+            int[] found = DnsSearch.verified(AUTO_ORDER, previousDns, DNS_HOSTS[0].length, new DnsSearch.Trial() {
+                public boolean cancelled() {
+                    return dead || networks.isEmpty();
+                }
+
+                public boolean answers(int dns, int server) {
+                    return GoodbyeVpnService.this.answers(dns, server);
+                }
+
+                public int verify(int dns, int server) {
+                    socks.useDns(DNS_HOSTS[dns][server], DNS_PORTS[dns]);
+                    int strategy = Probe.find(socks, port, socks.strategy);
+                    return strategy >= 0 && Probe.reaches(socks, port, strategy, CHECK_HOST) ? strategy : -1;
+                }
+            });
+            if (found == null) {
+                useDns(previousDns, previousServer);
+                return -1;
+            }
+            useDns(found[0], found[1]);
+            return found[2];
         }
 
         private synchronized void schedule(long delay) {
@@ -499,26 +729,48 @@ public class GoodbyeVpnService extends VpnService {
         }
 
         private void probe() {
+            try {
+                check();
+            } catch (RuntimeException | OutOfMemoryError e) {
+                schedule(5000);
+            }
+        }
+
+        private void check() {
             if (dead) return;
             if (networks.isEmpty()) {
                 publish(OFFLINE);
                 return;
             }
+            refreshPlainDns();
+            checkDns();
             int found = Probe.find(socks, port, socks.strategy);
-            if (dead) return;
-            if (found >= 0) {
-                socks.strategy = found;
-                preferences().edit().putInt(PREF_STRATEGY, found).apply();
-                failures = 0;
-                publish(CONNECTED);
-                return;
-            }
-            if (dead || networks.isEmpty()) return;
-            if (state == CONNECTED && failures == 0) {
+            if (dead || found < 0 && networks.isEmpty()) return;
+            if (found < 0 && state == CONNECTED && failures == 0) {
                 failures++;
                 schedule(1000);
                 return;
             }
+            boolean trusted = found >= 0 && Probe.reaches(socks, port, found, CHECK_HOST);
+            if (!trusted && automaticDns()) {
+                if (found < 0) publish(PROBLEM);
+                int verified = searchVerifiedDns();
+                if (dead) return;
+                if (verified >= 0) {
+                    found = verified;
+                    trusted = true;
+                }
+            }
+            if (found >= 0) {
+                socks.strategy = found;
+                SharedPreferences.Editor editor = preferences().edit().putInt(PREF_STRATEGY, found);
+                if (trusted && automaticDns()) editor.putInt(PREF_DNS_VERIFIED, liveDns);
+                editor.apply();
+                failures = 0;
+                publish(CONNECTED);
+                return;
+            }
+            if (networks.isEmpty()) return;
             publish(PROBLEM);
             schedule(Math.min(60000, 3000L << Math.min(5, failures++)));
         }
@@ -537,7 +789,7 @@ public class GoodbyeVpnService extends VpnService {
             });
         }
 
-        private void close() {
+        private void close(boolean disconnect) {
             if (callback != null) {
                 try {
                     ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(callback);
@@ -553,7 +805,21 @@ public class GoodbyeVpnService extends VpnService {
             engineStarted = false;
             releaseTun(tun);
             tun = -1;
+            if ((disconnect || hung) && interfaceOpen) dropInterface();
             if (hung) android.os.Process.killProcess(android.os.Process.myPid());
+        }
+    }
+
+    private void dropInterface() {
+        try {
+            ParcelFileDescriptor replacement = new Builder()
+                    .setSession("GoodbyeDPI")
+                    .addAddress(TUNNEL_ADDRESS, 32)
+                    .addDisallowedApplication(getPackageName())
+                    .establish();
+            if (replacement != null) replacement.close();
+            interfaceOpen = false;
+        } catch (Exception ignored) {
         }
     }
 

@@ -66,6 +66,10 @@ final class Probe {
         return false;
     }
 
+    static boolean reaches(Socks5Server server, int port, int strategy, String host) {
+        return handshake(server, port, strategy, host);
+    }
+
     private static boolean handshake(Socks5Server server, int port, int strategy, String host) {
         int local = 0;
         try (Socket s = new Socket()) {

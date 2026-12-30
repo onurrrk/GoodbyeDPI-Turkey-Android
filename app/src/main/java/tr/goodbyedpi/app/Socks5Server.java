@@ -18,9 +18,10 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 final class Socks5Server {
@@ -29,6 +30,7 @@ final class Socks5Server {
     private static final int HELLO_BUFFER = 16389;
     private static final int DATAGRAM_BUFFER = 8192;
     private static final int MAX_FLOWS = 64;
+    private static final int MAX_THREADS = 1024;
 
     interface Protector {
         boolean protect(Socket s);
@@ -37,11 +39,12 @@ final class Socks5Server {
 
     private final Protector protector;
     private final Desync.Ttl ttl;
-    private final String dnsHost;
-    private final int dnsPort;
+    private volatile String dnsHost;
+    private volatile int dnsPort;
     private final Set<Closeable> open = Collections.newSetFromMap(new ConcurrentHashMap<Closeable, Boolean>());
     private final ConcurrentHashMap<Integer, Integer> overrides = new ConcurrentHashMap<>();
-    private final ExecutorService pool = Executors.newCachedThreadPool(new ThreadFactory() {
+    private final ThreadPoolExecutor pool = new ThreadPoolExecutor(0, MAX_THREADS, 60, TimeUnit.SECONDS,
+            new SynchronousQueue<Runnable>(), new ThreadFactory() {
         public Thread newThread(Runnable r) {
             Thread t = new Thread(null, r, "socks", 256 * 1024);
             t.setDaemon(true);
@@ -51,8 +54,38 @@ final class Socks5Server {
     private ServerSocket server;
     private volatile boolean running;
     volatile int strategy;
+    volatile boolean discordOnly;
+    volatile InetAddress plainDns;
+    volatile String tunnelDns;
     final AtomicLong sent = new AtomicLong();
     final AtomicLong received = new AtomicLong();
+
+    volatile Runnable dnsStalled;
+    private final AtomicLong dnsReplies = new AtomicLong();
+    private final java.util.concurrent.atomic.AtomicBoolean dnsWaiting =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private void watchDns() {
+        if (dnsStalled == null || !dnsWaiting.compareAndSet(false, true)) return;
+        final long before = dnsReplies.get();
+        if (!spawn(new Runnable() {
+            public void run() {
+                try {
+                    Thread.sleep(2000);
+                    Runnable listener = dnsStalled;
+                    if (running && listener != null && dnsReplies.get() == before) listener.run();
+                } catch (InterruptedException ignored) {
+                } finally {
+                    dnsWaiting.set(false);
+                }
+            }
+        })) dnsWaiting.set(false);
+    }
+
+    void useDns(String host, int port) {
+        dnsHost = host;
+        dnsPort = port;
+    }
 
     Socks5Server(Protector protector, Desync.Ttl ttl, String dnsHost, int dnsPort) {
         this.protector = protector;
@@ -65,9 +98,12 @@ final class Socks5Server {
         server = new ServerSocket();
         server.bind(new InetSocketAddress(HOST, 0), 256);
         running = true;
-        pool.execute(new Runnable() {
+        if (!spawn(new Runnable() {
             public void run() { acceptLoop(); }
-        });
+        })) {
+            close(server);
+            throw new IOException("thread");
+        }
         return server.getLocalPort();
     }
 
@@ -80,6 +116,15 @@ final class Socks5Server {
         pool.shutdown();
     }
 
+    private boolean spawn(Runnable task) {
+        try {
+            pool.execute(task);
+            return true;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return false;
+        }
+    }
+
     void override(int clientPort, Integer value) {
         if (value == null) overrides.remove(clientPort);
         else overrides.put(clientPort, value);
@@ -89,9 +134,9 @@ final class Socks5Server {
         while (running) {
             try {
                 final Socket client = server.accept();
-                pool.execute(new Runnable() {
+                if (!spawn(new Runnable() {
                     public void run() { handle(client); }
-                });
+                })) close(client);
             } catch (IOException e) {
                 if (!running || server.isClosed()) return;
                 try {
@@ -166,9 +211,18 @@ final class Socks5Server {
                 reply(out, 4, 0);
                 return;
             }
-            InetSocketAddress target = port == 53
-                    ? new InetSocketAddress(InetAddress.getByName(dnsHost), dnsPort)
-                    : new InetSocketAddress(address, port);
+            InetSocketAddress target;
+            if (port == 53) {
+                InetAddress plain = discordOnly ? plainDns : null;
+                target = plain != null
+                        ? new InetSocketAddress(plain, 53)
+                        : new InetSocketAddress(InetAddress.getByName(dnsHost), dnsPort);
+            } else if (address.getHostAddress().equals(tunnelDns)) {
+                reply(out, 5, 0);
+                return;
+            } else {
+                target = new InetSocketAddress(address, port);
+            }
 
             up = new Socket();
             up.bind(null);
@@ -187,7 +241,7 @@ final class Socks5Server {
 
             if (port == 443) firstFlight(client, up, forced != null ? forced : strategy, forced == null);
             bridge(client, up, forced == null);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             release(up);
         } finally {
             release(client);
@@ -213,26 +267,28 @@ final class Socks5Server {
         }
         client.setSoTimeout(0);
         if (n > 0) {
-            Desync.send(up, buffer, n, chosen, ttl);
+            if (counted && discordOnly && !Discord.owns(serverName(buffer, n))) {
+                OutputStream out = up.getOutputStream();
+                out.write(buffer, 0, n);
+                out.flush();
+            } else {
+                Desync.send(up, buffer, n, chosen, ttl);
+            }
             if (counted) sent.addAndGet(n);
         }
     }
 
     private void bridge(final Socket client, final Socket up, final boolean counted) {
         final CountDownLatch done = new CountDownLatch(1);
-        try {
-            pool.execute(new Runnable() {
-                public void run() {
-                    try {
-                        pipe(up, client, counted ? received : null);
-                    } finally {
-                        done.countDown();
-                    }
+        if (!spawn(new Runnable() {
+            public void run() {
+                try {
+                    pipe(up, client, counted ? received : null);
+                } finally {
+                    done.countDown();
                 }
-            });
-        } catch (RuntimeException e) {
-            return;
-        }
+            }
+        })) return;
         pipe(client, up, counted ? sent : null);
         try {
             done.await();
@@ -252,7 +308,7 @@ final class Socks5Server {
                 if (counter != null) counter.addAndGet(n);
             }
             to.shutdownOutput();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             close(from);
             close(to);
         }
@@ -295,13 +351,22 @@ final class Socks5Server {
             byte[] header = Arrays.copyOf(d, offset);
             byte[] payload = Arrays.copyOfRange(d, offset, length);
             InetAddress target;
+            int targetPort = port;
             if (port == 53) {
-                byte[] empty = emptyAaaaReply(payload);
+                InetAddress plain = discordOnly ? plainDns : null;
+                boolean bypass = !discordOnly || Discord.owns(queryName(payload));
+                byte[] empty = emptyReply(payload, 28);
+                if (empty == null && discordOnly && bypass) empty = emptyReply(payload, 65);
                 if (empty != null) {
                     answer(header, empty, empty.length);
                     return;
                 }
-                target = InetAddress.getByName(dnsHost);
+                if (!bypass && plain != null) {
+                    target = plain;
+                } else {
+                    target = InetAddress.getByName(dnsHost);
+                    targetPort = dnsPort;
+                }
             } else if (type == 3) {
                 target = resolve(new String(d, 5, d[4] & 0xFF, "US-ASCII"));
                 if (target == null) return;
@@ -313,36 +378,44 @@ final class Socks5Server {
             DatagramSocket flow = flows.get(key);
             if (flow == null) flow = openFlow(key, header, port == 53);
             if (flow != null) {
-                flow.send(new DatagramPacket(payload, payload.length, target, port == 53 ? dnsPort : port));
+                flow.send(new DatagramPacket(payload, payload.length, target, targetPort));
                 sent.addAndGet(payload.length);
+                if (port == 53 && targetPort == dnsPort && target.getHostAddress().equals(dnsHost)) watchDns();
             }
         }
 
-        private DatagramSocket openFlow(final String key, final byte[] header, boolean dns) throws IOException {
+        private DatagramSocket openFlow(final String key, final byte[] header, final boolean dns) throws IOException {
             if (flows.size() >= MAX_FLOWS) return null;
             final DatagramSocket flow = new DatagramSocket();
             if (!track(flow)) return null;
             protector.protect(flow);
             flow.setSoTimeout(dns ? 10000 : 90000);
             flows.put(key, flow);
-            pool.execute(new Runnable() {
+            if (!spawn(new Runnable() {
                 public void run() {
-                    byte[] buffer = new byte[DATAGRAM_BUFFER];
-                    DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                     try {
+                        byte[] buffer = new byte[DATAGRAM_BUFFER];
+                        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                         while (running) {
                             packet.setLength(buffer.length);
                             flow.receive(packet);
                             answer(header, buffer, packet.getLength());
                             received.addAndGet(packet.getLength());
+                            if (dns && packet.getAddress().getHostAddress().equals(dnsHost)) {
+                                dnsReplies.incrementAndGet();
+                            }
                         }
-                    } catch (IOException | RuntimeException ignored) {
+                    } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
                     } finally {
                         flows.remove(key, flow);
                         release(flow);
                     }
                 }
-            });
+            })) {
+                flows.remove(key, flow);
+                release(flow);
+                return null;
+            }
             return flow;
         }
 
@@ -366,9 +439,9 @@ final class Socks5Server {
         try {
             if (!track(association.relay)) return;
             reply(out, 0, association.relay.getLocalPort());
-            pool.execute(new Runnable() {
+            if (!spawn(new Runnable() {
                 public void run() { association.relayLoop(); }
-            });
+            })) return;
             InputStream in = control.getInputStream();
             byte[] sink = new byte[64];
             while (in.read(sink) >= 0) {
@@ -419,14 +492,33 @@ final class Socks5Server {
         return q.toByteArray();
     }
 
-    static byte[] emptyAaaaReply(byte[] q) {
+    static String serverName(byte[] d, int n) {
+        int[] sni = Desync.findSni(d, n);
+        return sni == null ? null : new String(d, sni[0], sni[1], java.nio.charset.Charset.forName("US-ASCII"));
+    }
+
+    static String queryName(byte[] q) {
+        if (q.length < 17 || q[4] != 0 || q[5] != 1) return null;
+        StringBuilder name = new StringBuilder();
+        int p = 12;
+        while (p < q.length && q[p] != 0) {
+            int length = q[p] & 0xFF;
+            if ((length & 0xC0) != 0 || p + 1 + length > q.length) return null;
+            if (name.length() > 0) name.append('.');
+            for (int i = p + 1; i <= p + length; i++) name.append((char) (q[i] & 0xFF));
+            p += 1 + length;
+        }
+        return p < q.length ? name.toString() : null;
+    }
+
+    static byte[] emptyReply(byte[] q, int recordType) {
         if (q.length < 17 || q[4] != 0 || q[5] != 1) return null;
         int p = 12;
         while (p < q.length && q[p] != 0) {
             if ((q[p] & 0xC0) != 0) return null;
             p += 1 + (q[p] & 0xFF);
         }
-        if (p + 5 > q.length || q[p + 1] != 0 || q[p + 2] != 28) return null;
+        if (p + 5 > q.length || q[p + 1] != 0 || (q[p + 2] & 0xFF) != recordType) return null;
         byte[] r = Arrays.copyOf(q, p + 5);
         r[2] = (byte) 0x81;
         r[3] = (byte) 0x80;

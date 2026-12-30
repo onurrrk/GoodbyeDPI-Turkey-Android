@@ -4,7 +4,7 @@
 
 # GoodbyeDPI TR (Android)
 
-Sürüm: **1.0.0-beta**
+Sürüm: **1.0.1-beta**
 
 > [!NOTE]
 > Root gerekmez. İlk bağlantıda Android’in VPN iznini vermek yeterlidir.
@@ -21,17 +21,17 @@ Discord ve diğer engelli site ve uygulamalara uzak bir VPN sunucusu kullanmadan
 Trafik, Android’in VPN arayüzü üzerinden cihazın içindeki bir SOCKS5 sunucusuna yönlendirilir. HTTPS bağlantılarının ilk paketi (TLS ClientHello) parçalanır. Uygun yöntem, Discord sunucularına deneme bağlantısı yapılarak otomatik seçilir.
 
 - Uzak bir VPN sunucusu yoktur, IP adresi değişmez ve gizlenmez.
-- DNS sorguları şifrelenmeden 77.88.8.8:1253 (Yandex) adresine gönderilir.
+- DNS sorguları şifrelenmeden seçilen DNS sunucusuna gönderilir. Otomatik seçimde ilk olarak 77.88.8.8:1253 (Yandex) denenir. Otomatik seçimde Discord’a güvenli bağlantı kurulup sertifika doğrulanır; doğrulanamazsa sıradaki sunucu denenir. Yalnızca Discord modunda bu sunucu yalnızca Discord adresleri için kullanılır.
 - QUIC (UDP 443) engellenir, uygulamalar TCP kullanır.
 - Tünel açıkken IPv6 kapalıdır.
 - Uygulama günlük (log) tutmaz.
 
 ## Özellikler
 
-- Varsayılan olarak yalnızca Discord, istenirse tüm uygulamalar. Discord yüklü değilse tüm uygulamalar yönlendirilir.
+- Varsayılan olarak yalnızca Discord, istenirse tüm uygulamalar. Yalnızca Discord modunda Discord hem uygulamada hem tarayıcıda açılır; tarayıcıdaki diğer siteler için atlatma yapılmaz ve ağın kendi DNS sunucusu kullanılır.
 - Hızlı ayar düğmesi (Android 7.0+) ve ana ekran widget’ı
 - Hız ve veri kullanımını gösteren bildirim
-- Sistem, açık ve koyu tema
+- Sistem, açık ve koyu tema; açılış ekranı seçilen temaya uyar
 
 ## Gereksinimler
 
